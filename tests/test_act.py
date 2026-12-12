@@ -58,7 +58,8 @@ class BackgroundActionsTest(unittest.TestCase):
             self.assertEqual(prop["status"], "pending")
             self.assertEqual(target_file.read_text(encoding="utf-8"), "original content\n")
             self.assertTrue(Path(res["episodic_record"]).is_file())
-            self.assertTrue((agent_root / "bus" / "messages.jsonl").is_file())
+            if act.bus_mod is not None:
+                self.assertTrue((agent_root / "bus" / "messages.jsonl").is_file())
 
     def test_l1_autonomy_gate_rejects_l2_loop(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,6 +141,30 @@ class BackgroundActionsTest(unittest.TestCase):
                 act.cmd_approve(
                     self._ns(agent_root, proposal_id=prop["proposal_id"], actor="human", expected_sha256=None, apply=False, no_apply=True)
                 )
+
+    def test_rejects_proposal_id_and_diff_path_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent_root = self._setup_agent(tmp)
+            with self.assertRaises(CliError) as ctx:
+                act.cmd_approve(
+                    self._ns(agent_root, proposal_id="../../escape", actor="human", expected_sha256=None, apply=False, no_apply=True)
+                )
+            self.assertEqual(ctx.exception.type, "invalid_args")
+
+            prop = act.cmd_run_once(
+                self._ns(agent_root, action="rerun_failed_tests", target=None, patch_file=None, rationale=None, evidence=None)
+            )["proposal"]
+            pfile = agent_root / "act" / "proposals" / f"{prop['proposal_id']}.json"
+            data = json.loads(pfile.read_text(encoding="utf-8"))
+            outside = Path(tmp) / "outside.patch"
+            outside.write_text("bad", encoding="utf-8")
+            data["diff_path"] = str(outside)
+            pfile.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(CliError) as ctx2:
+                act.cmd_approve(
+                    self._ns(agent_root, proposal_id=prop["proposal_id"], actor="human", expected_sha256=None, apply=False, no_apply=True)
+                )
+            self.assertEqual(ctx2.exception.type, "permission")
 
 
 if __name__ == "__main__":

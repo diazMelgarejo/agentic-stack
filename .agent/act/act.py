@@ -339,6 +339,8 @@ def _expire_stale_proposals(agent_root: str, now: datetime.datetime) -> list[str
 
 
 def _load_proposal(agent_root: str, proposal_id: str) -> tuple[Path, dict]:
+    if not re.match(r"^[a-zA-Z0-9._-]+$", str(proposal_id)) or ".." in str(proposal_id):
+        raise CliError("invalid_args", f"invalid proposal_id: {proposal_id!r}")
     pfile = _act_dir(agent_root) / "proposals" / f"{proposal_id}.json"
     if not pfile.is_file():
         raise CliError("not_found", f"proposal {proposal_id!r} not found")
@@ -427,9 +429,9 @@ def cmd_run_once(ns) -> dict:
         patch_file.write_bytes(patch_bytes)
 
         try:
-            diff_rel = str(patch_file.relative_to(Path(agent_root).parent))
+            diff_rel = patch_file.relative_to(Path(agent_root).parent).as_posix()
         except ValueError:
-            diff_rel = str(patch_file)
+            diff_rel = patch_file.as_posix()
 
         proposal = {
             "proposal_id": prop_id,
@@ -491,9 +493,13 @@ def cmd_approve(ns) -> dict:
         if prop.get("status") != "pending":
             raise CliError("conflict", f"proposal {ns.proposal_id!r} is {prop.get('status')}, cannot approve")
 
+        proposals_dir = (_act_dir(agent_root) / "proposals").resolve()
         patch_path = Path(prop["diff_path"])
         if not patch_path.is_absolute():
             patch_path = Path(agent_root).parent / patch_path
+        patch_path = patch_path.resolve()
+        if not patch_path.is_relative_to(proposals_dir):
+            raise CliError("permission", f"proposal diff_path escapes proposals directory: {prop['diff_path']}")
         if not patch_path.is_file():
             raise CliError("not_found", f"proposal patch missing: {patch_path}")
 
@@ -504,8 +510,9 @@ def cmd_approve(ns) -> dict:
             raise CliError("conflict", f"expected_sha256 mismatch: got {actual_sha}")
 
         applied = False
-        if not ns.no_apply and ns.apply:
-            project_root = Path(agent_root).parent
+        project_root = Path(agent_root).parent
+        should_apply = (not ns.no_apply) and (ns.apply or (project_root / ".git").exists())
+        if should_apply:
             chk = subprocess.run(
                 ["git", "-C", str(project_root), "apply", "--check", str(patch_path)],
                 capture_output=True,

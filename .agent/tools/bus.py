@@ -180,9 +180,9 @@ def _write_payload_artifact(agent_root: str, msg_id: str, payload_arg: str) -> s
         _atomic_write_json(target, {"text": redacted})
 
     try:
-        return str(target.relative_to(Path(agent_root).parent))
+        return target.relative_to(Path(agent_root).parent).as_posix()
     except ValueError:
-        return str(target)
+        return target.as_posix()
 
 
 def _append_message(
@@ -266,9 +266,9 @@ def cmd_announce(ns) -> dict:
     target = results_dir / f"{mid}.json"
     _atomic_write_json(target, payload_obj)
     try:
-        pref = str(target.relative_to(Path(agent_root).parent))
+        pref = target.relative_to(Path(agent_root).parent).as_posix()
     except ValueError:
-        pref = str(target)
+        pref = target.as_posix()
 
     msg = _append_message(
         agent_root,
@@ -516,6 +516,8 @@ def cmd_inbox(ns) -> dict:
             seen = 0
 
     all_msgs = _read_jsonl(bus / "messages.jsonl")
+    if seen > len(all_msgs):
+        seen = 0
     unread = all_msgs[seen:]
     filtered = [
         m for m in unread
